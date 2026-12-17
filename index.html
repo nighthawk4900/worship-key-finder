@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Worship key finder</title>
-<meta name="claude:search" content="A key finder for singing: it listens to a voice or congregation, tracks the pitches sung, and names the musical key with a confidence level and a runner-up. It also shows the chords in that key with Nashville numbers, guitar capo suggestions, a live note and cents readout, and a bar chart of the notes heard. A recording can be analyzed from a file. Similar to a tuner or song key detector app.">
+<meta name="claude:search" content="A key finder for singing: it listens to a worship band, voice or congregation, tracks the sustained notes, and names the musical key with a confidence level and a runner-up. It also shows the chords in that key with Nashville numbers, guitar capo suggestions, a live note and cents readout, and a bar chart of the notes heard. A recording can be analyzed from a file. Similar to a tuner or song key detector app.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -53,12 +53,12 @@ button:focus-visible,select:focus-visible,.filebtn:focus-within{outline:3px soli
 </style>
 <header class="hero">
  <div class="wrap">
-  <div class="top"><h1>Worship key finder</h1><span>Listens to singing and names the key</span></div>
+  <div class="top"><h1>Worship key finder</h1><span>Listens to the band and singers and names the key</span></div>
   <div class="readout" aria-live="polite">
    <div class="key" id="key">—</div>
    <div><span class="conf" id="conf">Ready</span></div>
    <div class="alt" id="alt"></div>
-   <div class="status" id="status">Tap Start, then let a singer or the congregation sing a few lines.</div>
+   <div class="status" id="status">Tap Start while the band and congregation are singing.</div>
   </div>
   <div class="note"><b id="nn">–</b><div class="meter"><i></i><u id="needle"></u></div><span class="cents" id="cents"></span></div>
   <div class="ctl">
@@ -67,6 +67,7 @@ button:focus-visible,select:focus-visible,.filebtn:focus-within{outline:3px soli
    <label>Memory <select id="mem"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="0">Whole song</option></select></label>
   </div>
   <div class="tune" id="tune"></div>
+  <div class="tune" id="sections"></div>
   <div class="warn" id="warn"><b>The microphone isn't available here.</b> Inside the Claude app this page can't use the mic. You can still analyze a recording below (record with Voice Memos, then save it to Files), or open a hosted copy of this page in Safari or Chrome for live listening.</div>
  </div>
 </header>
@@ -107,7 +108,7 @@ footer{color:var(--mut);font-size:14px;padding:22px 0 40px}
  <section>
   <h2>Notes heard</h2>
   <div class="hist" id="hist"></div>
-  <p class="hint">Taller bars are notes sung longer. Purple bars belong to the detected key; orange is its home note.</p>
+  <p class="hint">Taller bars are notes heard more. Purple bars belong to the detected key; orange is its home note.</p>
  </section>
  <section>
   <h2>Analyze a recording</h2>
@@ -118,71 +119,82 @@ footer{color:var(--mut);font-size:14px;padding:22px 0 40px}
  <section>
   <h2>Tips for good results</h2>
   <ul>
-   <li>Place the phone near the singer, away from speakers and drums.</li>
+   <li>Works with the full band playing. It filters out drum hits and listens for sustained notes from voices, keys and guitars.</li>
    <li>Tap <b>New song</b> before each song so the old one doesn't bleed in.</li>
    <li>Give it 10–20 seconds. A single phrase can fit several keys, so watch the confidence label.</li>
    <li>Major keys and their relative minor (G major / E minor) share every note. If they swap, trust the note the phrases end on.</li>
-   <li>The tuning line shows if the group has drifted sharp or flat of A440; the key is still read correctly.</li>
+   <li>If the band is tuned between two standard notes, the tuning line says so and names both neighbouring keys.</li>
   </ul>
  </section>
- <footer>Pitch tracking uses the YIN method; the key is matched against Krumhansl–Kessler major and minor key profiles. Everything runs on your phone and nothing is recorded or sent.</footer>
+ <footer>It finds sustained tones in the spectrum, removes drum hits and overtones, estimates the band’s tuning, and matches the notes against Krumhansl–Kessler major and minor key profiles. Everything runs on your phone and nothing is recorded or sent.</footer>
 </main>
 
 <script>
 {
+/*ENGINE*/
+const MAJP=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
+const MINP=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+const md=(a,n)=>((a%n)+n)%n;
+function corr(a,b){let ma=0,mb=0;for(let i=0;i<12;i++){ma+=a[i];mb+=b[i]}ma/=12;mb/=12;let n=0,da=0,db=0;for(let i=0;i<12;i++){const x=a[i]-ma,y=b[i]-mb;n+=x*y;da+=x*x;db+=y*y}return da&&db?n/Math.sqrt(da*db):0}
+function rank(h){const o=[];for(let k=0;k<12;k++){o.push({k,m:0,r:corr(h,MAJP.map((_,i)=>MAJP[md(i-k,12)]))});o.push({k,m:1,r:corr(h,MINP.map((_,i)=>MINP[md(i-k,12)]))})}return o.sort((a,b)=>b.r-a.r)}
+function makeFFT(n){const lv=Math.log2(n),rev=new Uint32Array(n),cs=new Float64Array(n/2),sn=new Float64Array(n/2),win=new Float64Array(n);
+ for(let i=0;i<n;i++){let r=0;for(let b=0;b<lv;b++)r|=((i>>b)&1)<<(lv-1-b);rev[i]=r;win[i]=0.5-0.5*Math.cos(2*Math.PI*i/n)}
+ for(let i=0;i<n/2;i++){cs[i]=Math.cos(2*Math.PI*i/n);sn[i]=-Math.sin(2*Math.PI*i/n)}
+ const re=new Float64Array(n),im=new Float64Array(n),out=new Float32Array(n/2);
+ return(x,o)=>{for(let i=0;i<n;i++){re[rev[i]]=x[o+i]*win[i];im[rev[i]]=0}
+  for(let s=2;s<=n;s<<=1){const h=s>>1,st=n/s;for(let i=0;i<n;i+=s)for(let j=0;j<h;j++){const k=j*st,a=i+j,b=a+h,tr=re[b]*cs[k]-im[b]*sn[k],ti=re[b]*sn[k]+im[b]*cs[k];re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}
+  for(let i=0;i<n/2;i++)out[i]=Math.hypot(re[i],im[i]);return out}}
+function median(a){const b=Float64Array.from(a).sort();return b[b.length>>1]}
+class Engine{
+ constructor(sr,nfft,ringN){this.sr=sr;this.nfft=nfft;this.ringN=ringN;this.k0=Math.ceil(130*nfft/sr);this.k1=Math.floor(1800*nfft/sr);this.nb=this.k1+9;this.tmp=new Float64Array(ringN);this.reset()}
+ reset(){this.fine=new Float64Array(120);this.voiced=0;this.ring=[];this.mx=[];this.off=null}
+ decay(f){for(let i=0;i<120;i++)this.fine[i]*=f;this.voiced*=f}
+ push(mag,dt,sink){
+  const s0=mag.slice(0,this.nb);this.ring.push(s0);if(this.ring.length>this.ringN)this.ring.shift();
+  let m=0;for(let k=this.k0;k<=this.k1;k++)if(s0[k]>m)m=s0[k];this.mx.push(m);if(this.mx.length>20)this.mx.shift();
+  if(this.ring.length<this.ringN)return null;
+  const s=this.ring[this.ringN>>1],g=Math.max(...this.mx),c=[];
+  for(let k=this.k0;k<=this.k1;k++){
+   if(!(s[k]>s[k-1]&&s[k]>=s[k+1]&&s[k]>0.02*g))continue;
+   for(let j=0;j<this.ringN;j++)this.tmp[j]=this.ring[j][k];const H=median(this.tmp);
+   const P=median(s.subarray(Math.max(0,k-7),k+8));
+   if(H<=1.5*P)continue;
+   const a=Math.log(s[k-1]+1e-12),b=Math.log(s[k]+1e-12),cc=Math.log(s[k+1]+1e-12),den=a-2*b+cc,d=den?0.5*(a-cc)/den:0;
+   c.push([Math.log1p(H/(P+1e-12)),69+12*Math.log2((k+d)*this.sr/this.nfft/440)]);
+  }
+  for(const p of c)for(const q of c){if(q===p||q[0]<p[0]*0.5)continue;const iv=p[1]-q[1];if(Math.abs(iv-19.02)<0.35||Math.abs(iv-27.86)<0.35||Math.abs(iv-31.02)<0.35){p[0]*=0.3;break}}
+  c.sort((x,y)=>y[0]-x[0]);const top=c.slice(0,5);
+  for(const [w,mi] of top){const i=md(Math.round(mi*10),120),v=w*w*dt;this.fine[i]+=v;if(sink)sink[i]+=v}
+  if(top.length)this.voiced+=dt;
+  return top.length?top[0][1]:null;
+ }
+ static tuning(fine){let x=0,y=0;for(let i=0;i<120;i++){const p=2*Math.PI*(i%10)/10;x+=fine[i]*Math.cos(p);y+=fine[i]*Math.sin(p)}return(x||y)?Math.atan2(y,x)/(2*Math.PI):0}
+ track(){const t=Engine.tuning(this.fine);if(this.off===null)this.off=t;else{let d=md(t-this.off+0.5,1)-0.5;this.off+=d*0.5;if(this.off>0.75)this.off-=1;if(this.off<-0.75)this.off+=1}return this.off}
+ static chroma(fine,off){const c=new Float64Array(12);for(let i=0;i<120;i++)c[md(Math.round(i/10-off),12)]+=fine[i];return c}
+}
+/*END*/
+
 const FL=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const SH=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const MINN=['C','C#','D','Eb','E','F','F#','G','G#','A','Bb','B'];
-const MAJP=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
-const MINP=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
 const FLATMAJ=new Set([5,10,3,8,1,6]);
 const $=id=>document.getElementById(id);
-const md=(a,n)=>((a%n)+n)%n;
-
-function corr(a,b){let ma=0,mb=0;for(let i=0;i<12;i++){ma+=a[i];mb+=b[i]}ma/=12;mb/=12;let n=0,da=0,db=0;for(let i=0;i<12;i++){const x=a[i]-ma,y=b[i]-mb;n+=x*y;da+=x*x;db+=y*y}return da&&db?n/Math.sqrt(da*db):0}
-function rank(h){const o=[];for(let k=0;k<12;k++){o.push({k,m:0,r:corr(h,MAJP.map((_,i)=>MAJP[md(i-k,12)]))});o.push({k,m:1,r:corr(h,MINP.map((_,i)=>MINP[md(i-k,12)]))})}return o.sort((a,b)=>b.r-a.r)}
 const keyName=(k,m)=>m?MINN[k]+' minor':FL[k]+' major';
 const keyShort=(k,m)=>m?MINN[k]+'m':FL[k];
-const usesFlats=(k,m)=>FLATMAJ.has(m?md(k+3,12):k);
-const spell=(pc,k,m)=>(usesFlats(k,m)?FL:SH)[md(pc,12)];
+const spell=(pc,k,m)=>(FLATMAJ.has(m?md(k+3,12):k)?FL:SH)[md(pc,12)];
 
-function yin(x,o,sr,W,tMax,tMin,d){
- let run=0,best=-1;d[0]=1;
- for(let t=1;t<=tMax;t++){let s=0;for(let j=0;j<W;j++){const v=x[o+j]-x[o+j+t];s+=v*v}run+=s;d[t]=run?s*t/run:1}
- for(let t=tMin;t<tMax;t++){if(d[t]<0.15){while(t+1<tMax&&d[t+1]<d[t])t++;best=t;break}}
- if(best<1)return null;
- const a=d[best-1],b=d[best],c=d[best+1],den=a+c-2*b,sh=den?(a-c)/(2*den):0;
- return{f:sr/(best+sh),clar:1-b};
-}
-
-const T={reset(){this.h=new Float64Array(12);this.C=0;this.S=0;this.voiced=0;this.last=null;this.stable=0;this.run={pc:-1,t:0}},
- decay(dt,tau){if(!tau)return;const f=Math.exp(-dt/tau);for(let i=0;i<12;i++)this.h[i]*=f;this.C*=f;this.S*=f;this.voiced*=f},
- endRun(){if(this.run.pc>=0&&this.run.t>=0.35)this.h[this.run.pc]+=0.5*this.run.t;this.run={pc:-1,t:0}},
- frame(p,dt){
-  if(!p||p.clar<0.5||p.f<65||p.f>1100){this.endRun();this.last=null;this.stable=0;return null}
-  const midi=69+12*Math.log2(p.f/440);
-  this.stable=(this.last!==null&&Math.abs(midi-this.last)<0.6)?this.stable+1:0;this.last=midi;
-  const w=dt*p.clar,dev=midi-Math.round(midi);
-  this.C+=w*Math.cos(2*Math.PI*dev);this.S+=w*Math.sin(2*Math.PI*dev);
-  const off=Math.atan2(this.S,this.C)/(2*Math.PI),pc=md(Math.round(midi-off),12);
-  if(this.stable>=2){this.h[pc]+=w;this.voiced+=dt;if(pc===this.run.pc)this.run.t+=dt;else{this.endRun();this.run={pc,t:dt}}}
-  return{midi};
- },
- offset(){return this.C||this.S?Math.round(Math.atan2(this.S,this.C)/(2*Math.PI)*100):0}};
-T.reset();
-
-let shown=null,cand=null,candAt=0,prevShown=null,fileMode=false;
-const hist=$('hist');
-hist.innerHTML=FL.map((n,i)=>`<div class="col"><div class="bar" id="b${i}"></div><span>${n}</span></div>`).join('');
+let shown=null,cand=null,candAt=0,prevShown=null,fileMode=false,eng=null,off=0;
+$('hist').innerHTML=FL.map((n,i)=>`<div class="col"><div class="bar" id="b${i}"></div><span>${n}</span></div>`).join('');
 
 function showKey(top,second){
- const [k,m]=[top.k,top.m];
+ const k=top.k,m=top.m;
  $('key').innerHTML=`${keyShort(k,m)}<small>${m?'minor':'major'}</small>`;
  const mar=top.r-second.r;
- const lvl=top.r<0.5?'tentative':mar>0.08?'strong':mar>0.03?'moderate':'tentative';
+ const lvl=top.r>=0.7&&mar>=0.12?'strong':mar>=0.05&&top.r>=0.55?'moderate':'tentative';
  const c=$('conf');c.className='conf '+lvl;c.textContent=lvl==='strong'?'Strong match':lvl==='moderate'?'Moderate match':'Tentative';
- const rel=second.k===md(m?k+3:k-3,12)&&second.m!==m;
- $('alt').textContent=(lvl!=='strong'?`Could also be ${keyName(second.k,second.m)}${rel?' (relative '+(m?'major':'minor')+')':''}`:'')+(prevShown&&!fileMode?`${lvl!=='strong'?' · ':''}Changed from ${keyShort(prevShown.k,prevShown.m)}`:'');
+ const alt=[];if(lvl!=='strong')alt.push('Could also be '+keyName(second.k,second.m));
+ if(prevShown&&!fileMode)alt.push('Changed from '+keyShort(prevShown.k,prevShown.m));
+ $('alt').textContent=alt.join(' · ');
  const deg=m?[0,2,3,5,7,8,10]:[0,2,4,5,7,9,11];
  const q=m?['m','°','','m','m','','']:['','m','m','','','m','°'];
  const nn=m?['1m','2°','♭3','4m','5m','♭6','♭7']:['1','2m','3m','4','5','6m','7°'];
@@ -192,56 +204,57 @@ function showKey(top,second){
  const opts=shapes.map(([s,p])=>({s,c:md(k-p,12)})).filter(o=>o.c<=7).sort((a,b)=>a.c-b.c).slice(0,3);
  $('capo').innerHTML=opts.map(o=>`<div><span>${o.c?'Capo '+o.c:'No capo'}</span><b>play ${o.s} shapes</b></div>`).join('');
  for(let i=0;i<12;i++){const b=$('b'+i);b.classList.toggle('in',deg.some(d=>md(k+d,12)===i));b.classList.toggle('tonic',i===k)}
+ const oc=Math.max(-50,Math.min(50,Math.round(off*100)));
+ $('tune').textContent=Math.abs(oc)>=30?`The music is tuned about ${Math.abs(oc)}¢ ${oc<0?'flat':'sharp'} of standard pitch, so it sits between ${keyShort(md(oc<0?k-1:k+1,12),m)} and ${keyShort(k,m)}. The key shown is the closer one.`:Math.abs(oc)>=10?`Tuning: about ${Math.abs(oc)}¢ ${oc<0?'flat':'sharp'} of A440.`:'';
 }
 
 function render(now){
- let mx=0;for(let i=0;i<12;i++)mx=Math.max(mx,T.h[i]);
- for(let i=0;i<12;i++)$('b'+i).style.height=(mx?Math.max(2,T.h[i]/mx*100):2)+'%';
- const off=T.offset();
- $('tune').textContent=T.voiced>2&&Math.abs(off)>=8?`Singers are about ${Math.abs(off)}¢ ${off<0?'flat':'sharp'} of A440`:'';
- if(T.voiced<3){if(!fileMode)$('status').textContent=running?'Listening… keep singing':$('status').textContent;return}
- const r=rank(T.h),top=r[0],id=top.k+'-'+top.m;
+ const c=Engine.chroma(eng.fine,off);let mx=0;for(let i=0;i<12;i++)mx=Math.max(mx,c[i]);
+ for(let i=0;i<12;i++)$('b'+i).style.height=(mx?Math.max(2,c[i]/mx*100):2)+'%';
+ if(eng.voiced<(fileMode?3:5)){if(running)$('status').textContent='Listening… keep the music going';return}
+ const r=rank(c),top=r[0],id=top.k+'-'+top.m;
  if(fileMode||!shown){shown=top;cand=null}
- else if(id!==shown.k+'-'+shown.m){if(cand!==id){cand=id;candAt=now}else if(now-candAt>2500){prevShown=shown;shown=top;cand=null}}
+ else if(id!==shown.k+'-'+shown.m){if(cand!==id){cand=id;candAt=now}else if(now-candAt>3000){if(eng.voiced>12)prevShown=shown;shown=top;cand=null}}
  else cand=null;
- const sec=r.find(x=>!(x.k===shown.k&&x.m===shown.m));
- showKey(r.find(x=>x.k===shown.k&&x.m===shown.m),sec);
- if(running)$('status').textContent=`Listening · ${Math.round(T.voiced)} s of singing heard`;
+ showKey(r.find(x=>x.k===shown.k&&x.m===shown.m),r.find(x=>!(x.k===shown.k&&x.m===shown.m)));
+ if(running)$('status').textContent=`Listening · ${Math.round(eng.voiced)} s of music heard`;
 }
 
-let running=false,ac,an,stream,timer,buf,sr,W,tMax,tMin,dbuf,lastT,lastR=0,wake;
+let running=false,ac,an,stream,timer,fbuf,mag,lastT,lastR=0,wake;
 async function start(){
- fileMode=false;
+ $('sections').textContent='';
  if(!navigator.mediaDevices?.getUserMedia){$('warn').classList.add('show');return}
  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
  catch(e){$('warn').classList.add('show');$('status').textContent='Microphone was blocked.';return}
  ac=new(window.AudioContext||window.webkitAudioContext)();await ac.resume();
- an=ac.createAnalyser();an.fftSize=4096;ac.createMediaStreamSource(stream).connect(an);
- buf=new Float32Array(4096);sr=ac.sampleRate;tMax=Math.round(sr/65);tMin=Math.round(sr/1100);W=Math.min(Math.round(sr*0.04),4095-tMax);dbuf=new Float32Array(tMax+2);
- running=true;lastT=performance.now();timer=setInterval(tick,50);
- $('go').textContent='Stop';$('go').classList.add('on');$('status').textContent='Listening… sing a few lines';
+ an=ac.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;ac.createMediaStreamSource(stream).connect(an);
+ const old=eng,keep=old&&!fileMode;
+ eng=new Engine(ac.sampleRate,8192,7);
+ if(keep){eng.fine=old.fine;eng.voiced=old.voiced;eng.off=old.off}else{shown=null;prevShown=null}
+ fileMode=false;
+ fbuf=new Float32Array(4096);mag=new Float32Array(4096);
+ running=true;lastT=performance.now();timer=setInterval(tick,46);
+ $('go').textContent='Stop';$('go').classList.add('on');$('status').textContent='Listening… give it 10–20 seconds';
  try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
 }
 function stop(){
- running=false;clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());ac?.close();
+ running=false;clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());try{ac?.close()}catch(e){}
  try{wake?.release()}catch(e){}wake=null;
  $('go').textContent='Start listening';$('go').classList.remove('on');$('status').textContent='Stopped. The last key stays on screen.';
  $('nn').textContent='–';$('cents').textContent='';$('needle').style.left='50%';
 }
 function tick(){
  const now=performance.now(),dt=Math.min(0.2,(now-lastT)/1000);lastT=now;
- an.getFloatTimeDomainData(buf);
- let e=0;for(let i=0;i<W;i++)e+=buf[i]*buf[i];
- const p=Math.sqrt(e/W)>0.004?yin(buf,0,sr,W,tMax,tMin,dbuf):null;
- T.decay(dt,+$('mem').value);
- const f=T.frame(p,dt);
- if(f){const n=Math.round(f.midi),c=Math.round((f.midi-n)*100);$('nn').textContent=SH[md(n,12)];$('cents').textContent=(c>0?'+':'')+c+'¢';$('needle').style.left=(50+c)+'%'}
+ an.getFloatFrequencyData(fbuf);for(let i=0;i<eng.nb;i++)mag[i]=fbuf[i]>-200?Math.pow(10,fbuf[i]/20):0;
+ const mem=+$('mem').value;if(mem)eng.decay(Math.exp(-dt/mem));
+ const p=eng.push(mag,dt);off=eng.track();
+ if(p!==null){const n=Math.round(p),c=Math.round((p-n)*100);$('nn').textContent=SH[md(n,12)];$('cents').textContent=(c>0?'+':'')+c+'¢';$('needle').style.left=(50+c)+'%'}
  else{$('nn').textContent='–';$('cents').textContent='';$('needle').style.left='50%'}
- if(now-lastR>200){lastR=now;render(now)}
+ if(now-lastR>250){lastR=now;render(now)}
 }
 function resetAll(){
- T.reset();shown=null;cand=null;prevShown=null;
- $('key').textContent='—';$('conf').className='conf';$('conf').textContent=running?'Listening':'Ready';$('alt').textContent='';$('tune').textContent='';
+ if(eng)eng.reset();shown=null;cand=null;prevShown=null;off=0;
+ $('key').textContent='—';$('conf').className='conf';$('conf').textContent=running?'Listening':'Ready';$('alt').textContent='';$('tune').textContent='';$('sections').textContent='';
  $('chords').innerHTML='<span class="hint">Appears once a key is found.</span>';$('chordnote').textContent='';
  $('capo').innerHTML='<span class="hint">Appears once a key is found.</span>';
  for(let i=0;i<12;i++){const b=$('b'+i);b.style.height='2%';b.className='bar'}
@@ -250,7 +263,7 @@ function resetAll(){
 
 async function analyzeFile(file){
  if(running)stop();
- resetAll();fileMode=true;
+ fileMode=true;eng=new Engine(22050,4096,9);resetAll();
  const st=$('status'),pg=$('prog'),bar=$('progbar');
  st.textContent='Decoding '+file.name+'…';pg.style.display='block';bar.style.width='0';
  try{
@@ -260,17 +273,20 @@ async function analyzeFile(file){
   const SR=22050,OC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   const oc=new OC(1,Math.ceil(dec.duration*SR),SR),s=oc.createBufferSource();s.buffer=dec;s.connect(oc.destination);s.start(0);
   const x=(await oc.startRendering()).getChannelData(0);
-  const w=Math.round(SR*0.04),tx=Math.round(SR/65),tn=Math.round(SR/1100),hop=Math.round(SR*0.04),d=new Float32Array(tx+2),dt=hop/SR;
-  const end=x.length-w-tx-1;let o=0;
-  while(o<end){
-   const stop2=Math.min(end,o+hop*150);
-   for(;o<stop2;o+=hop){let e=0;for(let i=0;i<w;i++)e+=x[o+i]*x[o+i];T.frame(Math.sqrt(e/w)>0.004?yin(x,o,SR,w,tx,tn,d):null,dt)}
-   bar.style.width=(o/end*100)+'%';st.textContent=`Analyzing… ${Math.round(o/end*100)}%`;
+  const fft=makeFFT(4096),hop=512,dt=hop/SR,end=x.length-4096,segs=[];let seg=new Float64Array(120),segT=0,o=0,t0=0;
+  while(o<=end){
+   const lim=Math.min(end,o+hop*200);
+   for(;o<=lim;o+=hop){eng.push(fft(x,o),dt,seg);segT+=dt;if(segT>=15){segs.push([t0,t0+segT,seg]);t0+=segT;seg=new Float64Array(120);segT=0}}
+   bar.style.width=(Math.min(o,end)/Math.max(1,end)*100)+'%';st.textContent=`Analyzing… ${Math.round(Math.min(o,end)/Math.max(1,end)*100)}%`;
    await new Promise(r=>setTimeout(r,0));
   }
-  T.endRun();
-  if(T.voiced<3){st.textContent='Not enough clear singing found in that file.';}
-  else{render(performance.now());st.textContent=`From ${file.name} · ${Math.round(T.voiced)} s of singing analyzed`}
+  if(segT>7)segs.push([t0,t0+segT,seg]);
+  off=Engine.tuning(eng.fine);
+  if(eng.voiced<3){st.textContent='Not enough steady musical tones found in that file.'}
+  else{
+   render(performance.now());st.textContent=`From ${file.name} · ${Math.round(dec.duration)} s analyzed`;
+   if(segs.length>1)$('sections').textContent='By section: '+segs.map(([a,b,sg])=>{const q=rank(Engine.chroma(sg,off))[0];return `${Math.round(a)}–${Math.round(b)} s ${keyShort(q.k,q.m)}`}).join(' · ');
+  }
  }catch(err){st.textContent="Couldn't read that file. Try an M4A, MP3 or WAV recording."}
  pg.style.display='none';
 }
@@ -281,7 +297,8 @@ $('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)analyzeFi
 $('mem').addEventListener('change',()=>{try{localStorage.setItem('kf-mem',$('mem').value)}catch(e){}});
 try{const v=localStorage.getItem('kf-mem');if(v!==null)$('mem').value=v}catch(e){}
 document.addEventListener('visibilitychange',async()=>{if(running&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}});
-const h=window.claude?.hot;h?.snapshot(()=>({mem:$('mem').value}));h?.ready?.(d=>{if(d?.mem)$('mem').value=d.mem});
+const hh=window.claude?.hot;hh?.snapshot(()=>({mem:$('mem').value}));hh?.ready?.(d=>{if(d?.mem)$('mem').value=d.mem});
+
 }
 </script>
 </body>
